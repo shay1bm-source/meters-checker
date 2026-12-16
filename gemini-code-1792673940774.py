@@ -200,18 +200,22 @@ with col1:
                                 with z.open(zip_info) as xml_file:
                                     meters_from_file = extract_meters_from_xml_content(xml_file.read())
                                     for m in meters_from_file:
-                                        all_extracted_meters.append(m)
-                                        meter_to_files.setdefault(m, [])
-                                        if zip_info not in meter_to_files[m]:
-                                            meter_to_files[m].append(zip_info)
+                                        norm_m = normalize_meter(m)
+                                        if norm_m:
+                                            all_extracted_meters.append(norm_m)
+                                            meter_to_files.setdefault(norm_m, [])
+                                            if zip_info not in meter_to_files[norm_m]:
+                                                meter_to_files[norm_m].append(zip_info)
                             elif zip_lower.endswith(".pdf") and PDF_SUPPORT:
                                 with z.open(zip_info) as pdf_file:
                                     meters_from_file = extract_meters_from_pdf(io.BytesIO(pdf_file.read()))
                                     for m in meters_from_file:
-                                        all_extracted_meters.append(m)
-                                        meter_to_files.setdefault(m, [])
-                                        if zip_info not in meter_to_files[m]:
-                                            meter_to_files[m].append(zip_info)
+                                        norm_m = normalize_meter(m)
+                                        if norm_m:
+                                            all_extracted_meters.append(norm_m)
+                                            meter_to_files.setdefault(norm_m, [])
+                                            if zip_info not in meter_to_files[norm_m]:
+                                                meter_to_files[norm_m].append(zip_info)
                             elif zip_lower.endswith(".txt"):
                                 with z.open(zip_info) as txt_file:
                                     txt_content = txt_file.read().decode("utf-8", errors="ignore")
@@ -228,18 +232,22 @@ with col1:
             elif file_name_lower.endswith(".xml"):
                 meters_from_file = extract_meters_from_xml_content(raw_bytes)
                 for m in meters_from_file:
-                    all_extracted_meters.append(m)
-                    meter_to_files.setdefault(m, [])
-                    if file_name not in meter_to_files[m]:
-                        meter_to_files[m].append(file_name)
+                    norm_m = normalize_meter(m)
+                    if norm_m:
+                        all_extracted_meters.append(norm_m)
+                        meter_to_files.setdefault(norm_m, [])
+                        if file_name not in meter_to_files[norm_m]:
+                            meter_to_files[norm_m].append(file_name)
 
             elif file_name_lower.endswith(".pdf"):
                 meters_from_file = extract_meters_from_pdf(io.BytesIO(raw_bytes))
                 for m in meters_from_file:
-                    all_extracted_meters.append(m)
-                    meter_to_files.setdefault(m, [])
-                    if file_name not in meter_to_files[m]:
-                        meter_to_files[m].append(file_name)
+                    norm_m = normalize_meter(m)
+                    if norm_m:
+                        all_extracted_meters.append(norm_m)
+                        meter_to_files.setdefault(norm_m, [])
+                        if file_name not in meter_to_files[norm_m]:
+                            meter_to_files[norm_m].append(file_name)
 
             elif file_name_lower.endswith(".txt"):
                 txt_content = raw_bytes.decode("utf-8", errors="ignore")
@@ -385,6 +393,8 @@ if st.session_state.get("checked", False):
 
     missing_in_accuracy = sorted(list(set_cart - set_accuracy))
     missing_in_functional = sorted(list(set_cart - set_functional))
+    missing_in_both = sorted(list(set(missing_in_accuracy) & set(missing_in_functional)))
+    checked_in_accuracy = sorted(list(set_cart & set_accuracy))
     checked_in_functional = sorted(list(set_cart & set_functional))
 
     cart_prefixes = {m[:2] for m in set_cart if len(m) >= 2}
@@ -397,14 +407,16 @@ if st.session_state.get("checked", False):
 
     st.subheader("📋 סיכום ותוצאות הצלבה")
 
-    m1, m2, m3, m4 = st.columns(4)
+    m1, m2, m3, m4, m5 = st.columns(5)
     m1.metric("סה״כ בעגלה (ייחודי)", len(set_cart))
-    m2.metric("נבדקו פונקציונלית", len(checked_in_functional))
+    m2.metric("עברו דיוק", len(checked_in_accuracy))
     m3.metric("חסרים בדיוק", len(missing_in_accuracy))
-    m4.metric("חסרים / לא עברו בפונקציונלית", len(missing_in_functional))
+    m4.metric("חסרים בפונקציונלית", len(missing_in_functional))
+    m5.metric("חסרים בשתיהן", len(missing_in_both))
 
-    tab1, tab2, tab3, tab4 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5 = st.tabs([
         "❌ מונים חסרים",
+        "🎯 בדיקת דיוק",
         "⚙️ נבדקו פונקציונלית",
         "🔍 איתור כפילויות וסדרות נוספות",
         "📊 דוח מלא להורדה",
@@ -436,7 +448,27 @@ if st.session_state.get("checked", False):
             else:
                 st.success("אין מונים חסרים מהסדרה של העגלה!")
 
+        if missing_in_both:
+            st.divider()
+            st.error(f"⛔ מונים בעגלה שחסרים **גם בדיוק וגם בפונקציונלית** ({len(missing_in_both)}):")
+            st.dataframe(pd.DataFrame({"6 ספרות אחרונות": missing_in_both}), use_container_width=True)
+
     with tab2:
+        acc_col1, acc_col2 = st.columns(2)
+        with acc_col1:
+            st.error(f"חסרים בבדיקת דיוק ({len(missing_in_accuracy)}):")
+            if missing_in_accuracy:
+                st.dataframe(pd.DataFrame({"6 ספרות אחרונות": missing_in_accuracy}), use_container_width=True)
+            else:
+                st.success("אין מונים חסרים בבדיקת דיוק.")
+        with acc_col2:
+            st.success(f"נמצאו בבדיקת דיוק ({len(checked_in_accuracy)}):")
+            if checked_in_accuracy:
+                st.dataframe(pd.DataFrame({"6 ספרות אחרונות": checked_in_accuracy}), use_container_width=True)
+            else:
+                st.info("אין מונים שנמצאו בבדיקת דיוק.")
+
+    with tab3:
         st.subheader(f"✅ מונים בעגלה שעברו בדיקה פונקציונלית בהצלחה ({len(checked_in_functional)}):")
         if checked_in_functional:
             st.dataframe(
@@ -446,7 +478,7 @@ if st.session_state.get("checked", False):
         else:
             st.info("אין מונים בעגלה שעברו בדיקה פונקציונלית.")
 
-    with tab3:
+    with tab4:
         st.subheader("🔍 כפילויות בעגלה")
         if cart_duplicates:
             dup_cart_data = [
@@ -511,10 +543,11 @@ if st.session_state.get("checked", False):
         else:
             st.info("אין מונים נוספים מסדרות אחרות.")
 
-    with tab4:
+    with tab5:
         st.write("הפקת דוח ריכוז, חוסרים והשוואות לאקסל:")
         if set_cart or set_functional or set_accuracy:
             all_unique = sorted(list(set_cart | set_accuracy | set_functional))
+            set_both_missing = set(missing_in_both)
             report_data = []
             for m in all_unique:
                 report_data.append({
@@ -522,7 +555,9 @@ if st.session_state.get("checked", False):
                     "נמצא בעגלה": "כן" if m in set_cart else "לא",
                     "עבר בדיקת דיוק": "כן" if m in set_accuracy else "לא",
                     "עבר בדיקה פונקציונלית": "כן" if m in set_functional else "לא",
+                    "חסר בדיוק ובפונקציונלית": "כן" if m in set_both_missing else "לא",
                     "חסר בעגלה (מסדרת העגלה)": "כן" if m in missing_from_cart_in_series else "לא",
+                    "קבצים פונקציונליים": ", ".join(func_meter_to_files.get(m, [])),
                 })
             df_report = pd.DataFrame(report_data)
             st.dataframe(df_report, use_container_width=True)
