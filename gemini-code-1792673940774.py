@@ -73,15 +73,16 @@ def extract_meters_from_pdf(uploaded_file):
         return []
 
 
-def extract_functional_from_excel(uploaded_file, require_checkmeter=True):
+def extract_functional_from_excel(excel_source, require_checkmeter=True):
     """
     מחזיר:
-    - valid_meters: מונים עם CheckMeter או Set Meter Time ו-RFlag תקין
-    - all_meters: כל המונים שמופיעים בקובץ
-    - open_res_only_meters: מונים שמופיעים רק תחת Open Resolution ללא CheckMeter/Set Meter Time
+- valid_meters: מונים עם CheckMeter או Set Meter Time ו-RFlag תקין
+- all_meters: כל המונים שמופיעים בקובץ
+- open_res_only_meters: מונים שמופיעים רק תחת Open Resolution ללא CheckMeter/Set Meter Time
     """
     try:
-        xls = pd.ExcelFile(uploaded_file)
+        data_bytes = excel_source.read() if hasattr(excel_source, "read") else excel_source
+        xls = pd.ExcelFile(io.BytesIO(data_bytes))
         sheet_name = "Data" if "Data" in xls.sheet_names else xls.sheet_names[0]
         df_excel = pd.read_excel(xls, sheet_name=sheet_name)
 
@@ -188,10 +189,11 @@ with col1:
         for uploaded_file in uploaded_accuracy:
             file_name = uploaded_file.name
             file_name_lower = file_name.lower()
+            raw_bytes = uploaded_file.read()
 
             if file_name_lower.endswith(".zip"):
                 try:
-                    with zipfile.ZipFile(uploaded_file, "r") as z:
+                    with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as z:
                         for zip_info in z.namelist():
                             zip_lower = zip_info.lower()
                             if zip_lower.endswith(".xml"):
@@ -204,7 +206,7 @@ with col1:
                                             meter_to_files[m].append(zip_info)
                             elif zip_lower.endswith(".pdf") and PDF_SUPPORT:
                                 with z.open(zip_info) as pdf_file:
-                                    meters_from_file = extract_meters_from_pdf(pdf_file)
+                                    meters_from_file = extract_meters_from_pdf(io.BytesIO(pdf_file.read()))
                                     for m in meters_from_file:
                                         all_extracted_meters.append(m)
                                         meter_to_files.setdefault(m, [])
@@ -224,7 +226,7 @@ with col1:
                     st.error(f"שגיאה בחילוץ קובץ ה-ZIP: {e}")
 
             elif file_name_lower.endswith(".xml"):
-                meters_from_file = extract_meters_from_xml_content(uploaded_file.read())
+                meters_from_file = extract_meters_from_xml_content(raw_bytes)
                 for m in meters_from_file:
                     all_extracted_meters.append(m)
                     meter_to_files.setdefault(m, [])
@@ -232,7 +234,7 @@ with col1:
                         meter_to_files[m].append(file_name)
 
             elif file_name_lower.endswith(".pdf"):
-                meters_from_file = extract_meters_from_pdf(uploaded_file)
+                meters_from_file = extract_meters_from_pdf(io.BytesIO(raw_bytes))
                 for m in meters_from_file:
                     all_extracted_meters.append(m)
                     meter_to_files.setdefault(m, [])
@@ -240,7 +242,7 @@ with col1:
                         meter_to_files[m].append(file_name)
 
             elif file_name_lower.endswith(".txt"):
-                txt_content = uploaded_file.read().decode("utf-8", errors="ignore")
+                txt_content = raw_bytes.decode("utf-8", errors="ignore")
                 for line in txt_content.splitlines():
                     n = normalize_meter(line)
                     if n:
@@ -268,57 +270,93 @@ with col2:
         "ספור כ'נבדק פונקציונלית' רק מונים עם CheckMeter / Set Meter Time תקין (ולא רק Open Resolution)",
         value=True,
     )
-    uploaded_excel = st.file_uploader(
-        "טען קובץ אקסל או ZIP פונקציונלי:",
+    uploaded_excel_files = st.file_uploader(
+        "טען קבצי אקסל או ZIP פונקציונליים (ניתן לבחור כמה קבצים):",
         type=["xlsx", "xls", "zip", "txt"],
+        accept_multiple_files=True,
     )
 
     excel_meters = []
     open_res_only_from_file = []
+    func_meter_to_files = {}
+    all_func_extracted_meters = []
 
-    if uploaded_excel is not None:
-        file_name_lower = uploaded_excel.name.lower()
-        if file_name_lower.endswith(".zip"):
-            try:
-                with zipfile.ZipFile(uploaded_excel, "r") as z:
-                    valid_acc = set()
-                    open_acc = set()
-                    for zip_info in z.namelist():
-                        zip_lower = zip_info.lower()
-                        if zip_lower.endswith((".xlsx", ".xls")):
-                            with z.open(zip_info) as excel_file:
-                                res = extract_functional_from_excel(
-                                    excel_file, require_checkmeter=strict_checkmeter
-                                )
-                                valid_acc.update(res["valid_meters"])
-                                open_acc.update(res["open_res_only_meters"])
-                        elif zip_lower.endswith(".txt"):
-                            with z.open(zip_info) as txt_file:
-                                txt_content = txt_file.read().decode("utf-8", errors="ignore")
-                                for line in txt_content.splitlines():
-                                    n = normalize_meter(line)
-                                    if n:
-                                        valid_acc.add(n)
-                    excel_meters = sorted(list(valid_acc))
-                    open_res_only_from_file = sorted(list(open_acc - valid_acc))
-            except Exception as e:
-                st.error(f"שגיאה בחילוץ קובץ ה-ZIP הפונקציונלי: {e}")
-        elif file_name_lower.endswith((".xlsx", ".xls")):
-            res = extract_functional_from_excel(uploaded_excel, require_checkmeter=strict_checkmeter)
-            excel_meters = res["valid_meters"]
-            open_res_only_from_file = res["open_res_only_meters"]
-        elif file_name_lower.endswith(".txt"):
-            txt_content = uploaded_excel.read().decode("utf-8", errors="ignore")
-            excel_meters = sorted(
-                list({normalize_meter(line) for line in txt_content.splitlines() if normalize_meter(line)})
-            )
+    if uploaded_excel_files:
+        valid_acc = set()
+        open_acc = set()
+
+        for uploaded_excel in uploaded_excel_files:
+            file_name = uploaded_excel.name
+            file_name_lower = file_name.lower()
+            raw_bytes = uploaded_excel.read()
+
+            if file_name_lower.endswith(".zip"):
+                try:
+                    with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as z:
+                        for zip_info in z.namelist():
+                            zip_lower = zip_info.lower()
+                            if zip_lower.endswith((".xlsx", ".xls")):
+                                with z.open(zip_info) as excel_file:
+                                    res = extract_functional_from_excel(
+                                        excel_file.read(), require_checkmeter=strict_checkmeter
+                                    )
+                                    for m in res["valid_meters"]:
+                                        norm_m = normalize_meter(m)
+                                        if norm_m:
+                                            valid_acc.add(norm_m)
+                                            all_func_extracted_meters.append(norm_m)
+                                            func_meter_to_files.setdefault(norm_m, [])
+                                            if zip_info not in func_meter_to_files[norm_m]:
+                                                func_meter_to_files[norm_m].append(zip_info)
+                                    open_acc.update(res["open_res_only_meters"])
+                            elif zip_lower.endswith(".txt"):
+                                with z.open(zip_info) as txt_file:
+                                    txt_content = txt_file.read().decode("utf-8", errors="ignore")
+                                    for line in txt_content.splitlines():
+                                        n = normalize_meter(line)
+                                        if n:
+                                            valid_acc.add(n)
+                                            all_func_extracted_meters.append(n)
+                                            func_meter_to_files.setdefault(n, [])
+                                            if zip_info not in func_meter_to_files[n]:
+                                                func_meter_to_files[n].append(zip_info)
+                except Exception as e:
+                    st.error(f"שגיאה בחילוץ קובץ ה-ZIP הפונקציונלי ({file_name}): {e}")
+
+            elif file_name_lower.endswith((".xlsx", ".xls")):
+                res = extract_functional_from_excel(raw_bytes, require_checkmeter=strict_checkmeter)
+                for m in res["valid_meters"]:
+                    norm_m = normalize_meter(m)
+                    if norm_m:
+                        valid_acc.add(norm_m)
+                        all_func_extracted_meters.append(norm_m)
+                        func_meter_to_files.setdefault(norm_m, [])
+                        if file_name not in func_meter_to_files[norm_m]:
+                            func_meter_to_files[norm_m].append(file_name)
+                open_acc.update(res["open_res_only_meters"])
+
+            elif file_name_lower.endswith(".txt"):
+                txt_content = raw_bytes.decode("utf-8", errors="ignore")
+                for line in txt_content.splitlines():
+                    n = normalize_meter(line)
+                    if n:
+                        valid_acc.add(n)
+                        all_func_extracted_meters.append(n)
+                        func_meter_to_files.setdefault(n, [])
+                        if file_name not in func_meter_to_files[n]:
+                            func_meter_to_files[n].append(file_name)
+
+        excel_meters = sorted(list(valid_acc))
+        open_res_only_from_file = sorted(list(open_acc - valid_acc))
 
         if excel_meters:
-            st.success(f"נטענו בהצלחה {len(excel_meters)} מונים פונקציונליים תקינים!")
+            st.success(
+                f"נטענו בהצלחה {len(excel_meters)} מונים פונקציונליים תקינים מתוך {len(uploaded_excel_files)} קבצים!"
+            )
         if open_res_only_from_file:
             open_str = ", ".join(open_res_only_from_file)
             st.info(
-                f"נמצאו {len(open_res_only_from_file)} מונים שמופיעים בקובץ רק תחת Open Resolution: {open_str}"
+                f"נמצאו {len(open_res_only_from_file)} מונים שמופיעים בקבצים רק תחת Open Resolution: {open_str}"
             )
 
     functional_text_default = "\n".join(excel_meters) if excel_meters else ""
@@ -422,7 +460,7 @@ if st.session_state.get("checked", False):
 
         st.divider()
 
-        st.subheader("🔍 מונים שמופיעים ביותר מקובץ אקסל או XML אחד")
+        st.subheader("🔍 מונים שמופיעים ביותר מקובץ דיוק אחד")
         if meter_to_files:
             duplicates_data = []
             for m, files in meter_to_files.items():
@@ -434,12 +472,33 @@ if st.session_state.get("checked", False):
                     })
             duplicates_data.sort(key=lambda x: x["מספר מונה"])
             if duplicates_data:
-                st.warning(f"נמצאו {len(duplicates_data)} מונים המופיעים ביותר מקובץ אחד:")
+                st.warning(f"נמצאו {len(duplicates_data)} מונים המופיעים ביותר מקובץ דיוק אחד:")
                 st.dataframe(pd.DataFrame(duplicates_data), use_container_width=True)
             else:
-                st.success("אין כפילויות!")
+                st.success("אין כפילויות בקבצי הדיוק!")
         else:
-            st.info("טען קבצים כדי לראות ניתוח כפילויות.")
+            st.info("טען קבצי דיוק כדי לראות ניתוח כפילויות.")
+
+        st.divider()
+
+        st.subheader("🔍 מונים שמופיעים ביותר מקובץ פונקציונלי אחד")
+        if func_meter_to_files:
+            func_duplicates_data = []
+            for m, files in func_meter_to_files.items():
+                if len(files) > 1 or all_func_extracted_meters.count(m) > 1:
+                    func_duplicates_data.append({
+                        "מספר מונה": m,
+                        "כמות הופעות": all_func_extracted_meters.count(m),
+                        "שמות הקבצים בהם מופיע": ", ".join(files),
+                    })
+            func_duplicates_data.sort(key=lambda x: x["מספר מונה"])
+            if func_duplicates_data:
+                st.warning(f"נמצאו {len(func_duplicates_data)} מונים המופיעים ביותר מקובץ פונקציונלי אחד:")
+                st.dataframe(pd.DataFrame(func_duplicates_data), use_container_width=True)
+            else:
+                st.success("אין כפילויות בקבצים הפונקציונליים!")
+        else:
+            st.info("טען קבצים פונקציונליים כדי לראות ניתוח כפילויות.")
 
         st.divider()
 
