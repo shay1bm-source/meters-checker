@@ -555,4 +555,64 @@ if st.session_state.get("checked", False):
             else:
                 st.success("אין כפילויות בקבצים הפונקציונליים!")
         else:
-            st.info("טען קבצים פונקציונליים כדי לראות ניתוח כפ
+            st.info("טען קבצים פונקציונליים כדי לראות ניתוח כפילויות.")
+
+        st.divider()
+
+        st.subheader(f"📦 מונים בפונקציונלי מאותה סדרה שחסרים בעגלה ({len(missing_from_cart_in_series)})")
+        if missing_from_cart_in_series:
+            st.dataframe(
+                pd.DataFrame({"6 ספרות אחרונות": missing_from_cart_in_series}),
+                use_container_width=True,
+            )
+        else:
+            st.info("אין מונים חסרים בעגלה מאותה סדרה.")
+
+        st.divider()
+
+        st.subheader(f"📦 מונים נוספים בפונקציונלי מסדרות אחרות ({len(other_series_in_func)})")
+        if other_series_in_func:
+            st.dataframe(
+                pd.DataFrame({"6 ספרות אחרונות (סדרות אחרות)": other_series_in_func}),
+                use_container_width=True,
+            )
+        else:
+            st.info("אין מונים נוספים מסדרות אחרות.")
+
+    with tab5:
+        st.write("הפקת דוח ריכוז והשוואה ביחס לעגלה לאקסל:")
+        if set_cart or set_functional or set_accuracy:
+            all_unique = sorted(list(set_cart | set_accuracy | set_functional))
+            set_both_missing = set(missing_in_both)
+            report_data = []
+            for m in all_unique:
+                in_cart = m in set_cart
+                report_data.append({
+                    "6 ספרות אחרונות": m,
+                    "נמצא בעגלה": "כן" if in_cart else "לא",
+                    "בעגלה אבל לא בדיוק": "כן" if (in_cart and m not in set_accuracy) else "לא",
+                    "בעגלה אבל לא עבר פונקציונלית": "כן" if (in_cart and m not in set_functional) else "לא",
+                    "בעגלה וחסר בשתיהן": "כן" if m in set_both_missing else "לא",
+                    "עבר בדיקת דיוק": "כן" if m in set_accuracy else "לא",
+                    "עבר בדיקה פונקציונלית": "כן" if m in set_functional else "לא",
+                    "קבצים פונקציונליים": ", ".join(func_meter_to_files.get(m, [])),
+                })
+            df_report = pd.DataFrame(report_data)
+            st.dataframe(df_report, use_container_width=True)
+
+            buffer = io.BytesIO()
+            with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+                df_report.to_excel(writer, index=False, sheet_name="דוח מרוכז")
+
+            st.download_button(
+                label="📥 הורד דוח מלא לאקסל (Excel)",
+                data=buffer.getvalue(),
+                file_name="דוח_בדיקת_מונים_מרוכז.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        else:
+            st.info("הכנס נתונים כדי להפיק דוח.")
+else:
+    st.info(
+        "לחץ על כפתור **'הפעל בדיקה והצלבה'** האדום למעלה כדי להציג את תוצאות ההצלבה והדוחות."
+    )
